@@ -348,6 +348,8 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
     {
         const auto canonical_input =
             std::next(tx.inputs_ptr()->begin(), input);
+        const chain::witness_view witness{ archived.input_witness(input) };
+        BOOST_REQUIRE(witness.is_valid());
         for (const auto mode: modes)
         {
             for (const auto [version, active]:
@@ -367,7 +369,8 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
                     BOOST_REQUIRE(tx.signature_hash(expected, canonical_input,
                         script, value, no_tapleaf, version, mode, active));
                     BOOST_REQUIRE(archived.signature_hash(actual, input,
-                        subscript, value, no_tapleaf, version, mode, active));
+                        subscript, value, no_tapleaf, witness.annex(), version,
+                        mode, active));
                     BOOST_CHECK_EQUAL(actual, expected);
                 }
             }
@@ -381,6 +384,8 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
     const auto leaf_bytes = leaf.to_data(false);
     const chain::script_view leaf_view{ leaf_bytes };
     const chain::script_subview leaf_subscript{ leaf_view, 0u };
+    const chain::witness_view witness{ archived.input_witness(0u) };
+    BOOST_REQUIRE(witness.is_valid());
     const auto canonical_input = tx.inputs_ptr()->begin();
     hash_digest expected{};
     hash_digest actual{};
@@ -388,11 +393,11 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
     BOOST_REQUIRE(tx.signature_hash(expected, canonical_input, leaf, value,
         tapleaf, script_version::taproot, coverage::hash_default, bip342));
     BOOST_REQUIRE(archived.signature_hash(actual, 0u, leaf_subscript, value,
-        tapleaf, script_version::taproot, coverage::hash_default, bip342,
-        1u));
+        tapleaf, witness.annex(), script_version::taproot,
+        coverage::hash_default, bip342, 1u));
     BOOST_REQUIRE(archived.signature_hash(without_separator, 0u,
-        leaf_subscript, value, tapleaf, script_version::taproot,
-        coverage::hash_default, bip342));
+        leaf_subscript, value, tapleaf, witness.annex(),
+        script_version::taproot, coverage::hash_default, bip342));
     BOOST_CHECK_EQUAL(actual, expected);
     BOOST_CHECK_NE(actual, without_separator);
 
@@ -400,7 +405,7 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
     BOOST_CHECK(!invalid);
     hash_digest unused{};
     BOOST_CHECK(!invalid.signature_hash(unused, 0u, subscript, value,
-        no_tapleaf, script_version::unversioned, coverage::hash_all,
+        no_tapleaf, {}, script_version::unversioned, coverage::hash_all,
         flags::no_rules));
 }
 
@@ -429,9 +434,9 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__missing_prevout,
     const hash_cptr tapleaf{};
     hash_digest out{};
     BOOST_CHECK(!archived.signature_hash(out, 0u, subscript, 0u, tapleaf,
-        script_version::taproot, coverage::hash_default, active));
+        {}, script_version::taproot, coverage::hash_default, active));
     BOOST_CHECK(!archived.signature_hash(out, 0u, subscript, 0u, tapleaf,
-        script_version::taproot, coverage::all_anyone_can_pay, active));
+        {}, script_version::taproot, coverage::all_anyone_can_pay, active));
 }
 
 BOOST_FIXTURE_TEST_CASE(

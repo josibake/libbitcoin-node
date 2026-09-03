@@ -529,7 +529,8 @@ private:
         uint32_t active_flags) const NOEXCEPT
     {
         return tx_.signature_hash(out, input_, subscript, value_, tapleaf_,
-            version_, sighash_flags, active_flags, separator_);
+            input_witness_.annex(), version_, sighash_flags, active_flags,
+            separator_);
     }
 
     const transaction& tx_;

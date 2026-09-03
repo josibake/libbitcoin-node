@@ -61,8 +61,9 @@ public:
 
     bool signature_hash(system::hash_digest& out, size_t input,
         const system::chain::script_subview& subscript, uint64_t value,
-        const system::hash_cptr& tapleaf, system::chain::script_version version,
-        uint8_t sighash_flags, uint32_t active_flags,
+        const system::hash_cptr& tapleaf, const system::data_slice& annex,
+        system::chain::script_version version, uint8_t sighash_flags,
+        uint32_t active_flags,
         uint32_t separator=system::chain::default_separators) const NOEXCEPT;
 
 private:
@@ -82,7 +83,8 @@ private:
     class sighash_source final
     {
     public:
-        sighash_source(const archive_transaction& tx, size_t input) NOEXCEPT;
+        sighash_source(const archive_transaction& tx, size_t input,
+            const system::data_slice& annex) NOEXCEPT;
 
         bool is_coinbase() const NOEXCEPT;
         size_t inputs() const NOEXCEPT;
@@ -113,6 +115,7 @@ private:
     private:
         const archive_transaction& tx_;
         size_t input_;
+        system::data_slice annex_;
     };
 
     static bool contains(size_t begin, size_t count, size_t size) NOEXCEPT;
@@ -122,7 +125,6 @@ private:
     bool has_prevouts() const NOEXCEPT;
     system::code connect_input(const system::chain::context& ctx,
         size_t input, const system::chain::signatures& capture) const NOEXCEPT;
-    system::data_slice annex(size_t input) const NOEXCEPT;
     static void write_script(system::writer& sink,
         const system::data_slice& script) NOEXCEPT;
     void write_point(system::writer& sink, size_t input) const NOEXCEPT;

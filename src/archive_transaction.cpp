@@ -132,8 +132,9 @@ code archive_transaction::connect(const context& ctx,
 
 bool archive_transaction::signature_hash(hash_digest& out, size_t input,
     const script_subview& subscript, uint64_t value,
-    const hash_cptr& tapleaf, script_version version, uint8_t sighash_flags,
-    uint32_t active_flags, uint32_t separator) const NOEXCEPT
+    const hash_cptr& tapleaf, const data_slice& annex, script_version version,
+    uint8_t sighash_flags, uint32_t active_flags,
+    uint32_t separator) const NOEXCEPT
 {
     if (!*this || is_coinbase() || input >= inputs())
         return false;
@@ -143,8 +144,9 @@ bool archive_transaction::signature_hash(hash_digest& out, size_t input,
     if (taproot && !sighash::anyone_can_pay(sighash_flags) && !has_prevouts())
         return false;
 
-    return sighash::generate(out, sighash_source{ *this, input }, subscript,
-        value, tapleaf, version, sighash_flags, active_flags, separator);
+    return sighash::generate(out, sighash_source{ *this, input, annex },
+        subscript, value, tapleaf, version, sighash_flags, active_flags,
+        separator);
 }
 
 bool archive_transaction::contains(size_t begin, size_t count,
@@ -195,11 +197,6 @@ code archive_transaction::connect_input(const context& ctx, size_t input,
         return linked_interpreter::connect(ctx, *this, input, capture);
 
     return contiguous_interpreter::connect(ctx, *this, input, capture);
-}
-
-data_slice archive_transaction::annex(size_t input) const NOEXCEPT
-{
-    return witness_view{ bytes_.input_witness(input_at(input)) }.annex();
 }
 
 void archive_transaction::write_script(writer& sink,
@@ -323,8 +320,9 @@ hash_digest archive_transaction::double_hash_output(
 // ----------------------------------------------------------------------------
 
 archive_transaction::sighash_source::sighash_source(
-    const archive_transaction& tx, size_t input) NOEXCEPT
-  : tx_(tx), input_(input)
+    const archive_transaction& tx, size_t input,
+    const data_slice& annex) NOEXCEPT
+  : tx_(tx), input_(input), annex_(annex)
 {
 }
 
@@ -389,16 +387,15 @@ void archive_transaction::sighash_source::write_prevout_script(
 
 bool archive_transaction::sighash_source::has_annex() const NOEXCEPT
 {
-    return !tx_.annex(input_).empty();
+    return !annex_.empty();
 }
 
 hash_digest archive_transaction::sighash_source::annex_hash() const NOEXCEPT
 {
-    const auto annex = tx_.annex(input_);
-    return generate_hash<hash::sha256::fast>([&annex](auto& sink) NOEXCEPT
+    return generate_hash<hash::sha256::fast>([this](auto& sink) NOEXCEPT
     {
-        sink.write_variable(annex.size());
-        sink.write_bytes(annex);
+        sink.write_variable(annex_.size());
+        sink.write_bytes(annex_);
     });
 }
 
