@@ -47,8 +47,13 @@ public:
 
     size_t inputs() const NOEXCEPT;
     size_t outputs() const NOEXCEPT;
+    uint32_t version() const NOEXCEPT;
+    uint32_t locktime() const NOEXCEPT;
     const input& input_at(size_t index) const NOEXCEPT;
     const output& output_at(size_t index) const NOEXCEPT;
+    system::data_slice input_script(size_t index) const NOEXCEPT;
+    system::data_slice input_witness(size_t index) const NOEXCEPT;
+    system::data_slice prevout_script(size_t index) const NOEXCEPT;
 
     bool signature_hash(system::hash_digest& out, size_t input,
         const system::chain::script_subview& subscript, uint64_t value,

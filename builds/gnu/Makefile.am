@@ -104,6 +104,7 @@ include_bitcoin_nodedir = \
     ${includedir}/bitcoin/node
 
 include_bitcoin_node_HEADERS = \
+    ${srcdir}/../../include/bitcoin/node/archive_program_source.hpp \
     ${srcdir}/../../include/bitcoin/node/archive_transaction.hpp \
     ${srcdir}/../../include/bitcoin/node/block_arena.hpp \
     ${srcdir}/../../include/bitcoin/node/block_memory.hpp \

@@ -251,4 +251,37 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__missing_prevout,
         script_version::taproot, coverage::all_anyone_can_pay, active));
 }
 
+BOOST_FIXTURE_TEST_CASE(archive_program_source__run__borrows_archive_script,
+    archive_fixture)
+{
+    const auto tx = transaction();
+    const auto archived_block = block(tx);
+    BOOST_REQUIRE(query_.set(archived_block,
+        database::context{ 0u, 1u, 0u }, false, false));
+
+    const auto frame = query_.get_block_frame(
+        query_.to_header(archived_block.hash()));
+    auto access = query_.get_block_access(frame);
+    BOOST_REQUIRE(frame);
+    BOOST_REQUIRE(access);
+
+    const node::archive_transaction archived{ frame, access, 0u };
+    BOOST_REQUIRE(archived);
+
+    using stack = machine::view_contiguous_stack;
+    using program = machine::program<stack, node::archive_program_source>;
+    using interpreter = machine::interpreter<stack, program>;
+    const chain::signatures capture{};
+
+    interpreter input{ archived, 0u, flags::no_rules, capture };
+    BOOST_REQUIRE(!input.run());
+
+    // Borrowed push, verify, leaving the input-script true on a clean stack.
+    const auto bytes = base16_chunk("010169");
+    const chain::script_view script{ bytes };
+    interpreter output{ std::move(input), script };
+    BOOST_REQUIRE(!output.run());
+    BOOST_CHECK(output.is_true(true));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

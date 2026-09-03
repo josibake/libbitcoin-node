@@ -69,6 +69,18 @@ size_t archive_transaction::outputs() const NOEXCEPT
     return tx_->output_count;
 }
 
+uint32_t archive_transaction::version() const NOEXCEPT
+{
+    BC_ASSERT(*this);
+    return tx_->version;
+}
+
+uint32_t archive_transaction::locktime() const NOEXCEPT
+{
+    BC_ASSERT(*this);
+    return tx_->locktime;
+}
+
 const archive_transaction::input& archive_transaction::input_at(
     size_t index) const NOEXCEPT
 {
@@ -81,6 +93,21 @@ const archive_transaction::output& archive_transaction::output_at(
 {
     BC_ASSERT(*this && index < outputs());
     return block_.outputs()[tx_->output_begin + index];
+}
+
+data_slice archive_transaction::input_script(size_t index) const NOEXCEPT
+{
+    return bytes_.input_script(input_at(index));
+}
+
+data_slice archive_transaction::input_witness(size_t index) const NOEXCEPT
+{
+    return bytes_.input_witness(input_at(index));
+}
+
+data_slice archive_transaction::prevout_script(size_t index) const NOEXCEPT
+{
+    return bytes_.prevout_script(input_at(index));
 }
 
 bool archive_transaction::signature_hash(hash_digest& out, size_t input,
