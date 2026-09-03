@@ -319,11 +319,11 @@ public:
         BC_ASSERT(program_view.version() == script_version::taproot);
         const auto witness_program = program_view.witness_program();
         auto elements = input_witness_.elements();
+        out_stack = witness{ input_witness_, zero };
 
         if (witness_program.size() != ec_xonly_size)
         {
             out_script = script_handle::success();
-            out_stack = {};
             return system::error::script_success;
         }
 
@@ -347,7 +347,6 @@ public:
             if (!taproot::verify_commit(control, key, leaf))
                 return system::error::invalid_commitment;
 
-            out_stack = {};
             if (version != tapscript_version)
             {
                 out_script = script_handle::success();
