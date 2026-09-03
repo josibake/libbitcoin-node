@@ -410,20 +410,12 @@ public:
         return stack_.template initial_stack<Stack>();
     }
 
-    void set_subscript(size_t position) NOEXCEPT
+    void set_subscript(const operation& op, size_t position) NOEXCEPT
     {
-        for (auto op = script_.begin(); op != script_.end(); ++op)
-        {
-            if (op->position() != position)
-                continue;
-
-            offset_ = op->next_offset();
-            separator_ = system::possible_narrow_and_sign_cast<uint32_t>(
-                position);
-            return;
-        }
-
-        BC_ASSERT_MSG(false, "code separator position out of range");
+        BC_ASSERT(op.position() == position);
+        offset_ = op.next_offset();
+        separator_ = system::possible_narrow_and_sign_cast<uint32_t>(
+            position);
     }
 
     template <typename Primary>
