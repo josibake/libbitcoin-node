@@ -19,13 +19,84 @@
 #ifndef LIBBITCOIN_NODE_ARCHIVE_PROGRAM_SOURCE_HPP
 #define LIBBITCOIN_NODE_ARCHIVE_PROGRAM_SOURCE_HPP
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <span>
 #include <bitcoin/node/archive_transaction.hpp>
 #include <bitcoin/node/define.hpp>
 
 namespace libbitcoin {
 namespace node {
+
+/// A script handle that either borrows immutable bytes or owns one small
+/// synthesized script inline. A view is formed only after the handle reaches
+/// its final storage, so copying this value cannot leave a self-reference.
+class archive_script final
+{
+public:
+    DEFAULT_COPY_MOVE_DESTRUCT(archive_script);
+
+    constexpr archive_script() NOEXCEPT = default;
+
+    constexpr explicit archive_script(
+        const system::data_slice& script) NOEXCEPT
+      : borrowed_(script)
+    {
+    }
+
+    static archive_script to_pay_key_hash(
+        const system::data_slice& program) NOEXCEPT
+    {
+        using system::chain::opcode;
+        BC_ASSERT(program.size() == system::short_hash_size);
+
+        archive_script out{};
+        auto byte = out.inline_.begin();
+        *byte++ = to_value(opcode::dup);
+        *byte++ = to_value(opcode::hash160);
+        *byte++ = to_value(opcode::push_size_20);
+        byte = std::copy(program.begin(), program.end(), byte);
+        *byte++ = to_value(opcode::equalverify);
+        *byte++ = to_value(opcode::checksig);
+        BC_ASSERT(byte == out.inline_.end());
+        out.inline_size_ = system::possible_narrow_cast<uint8_t>(
+            out.inline_.size());
+        return out;
+    }
+
+    static archive_script checksig() NOEXCEPT
+    {
+        return to_opcode(system::chain::opcode::checksig);
+    }
+
+    static archive_script success() NOEXCEPT
+    {
+        constexpr auto success = system::chain::opcode::reserved_80;
+        static_assert(system::chain::operation::is_success(success));
+        return to_opcode(success);
+    }
+
+    system::data_slice data() const NOEXCEPT
+    {
+        return is_zero(inline_size_) ? borrowed_ :
+            system::data_slice{ inline_.begin(),
+                std::next(inline_.begin(), inline_size_) };
+    }
+
+private:
+    static archive_script to_opcode(system::chain::opcode code) NOEXCEPT
+    {
+        archive_script out{};
+        out.inline_.front() = to_value(code);
+        out.inline_size_ = 1u;
+        return out;
+    }
+
+    std::array<uint8_t, 25u> inline_{};
+    uint8_t inline_size_{};
+    system::data_slice borrowed_{};
+};
 
 /// A selected prefix of a serialized witness, with one optional borrowed
 /// element appended. Projection creates only the mutable interpreter stack;
@@ -53,6 +124,11 @@ public:
 
         return appended_.empty() ||
             appended_.size() <= system::chain::max_push_data_size;
+    }
+
+    const system::chain::witness_view& source() const NOEXCEPT
+    {
+        return witness_;
     }
 
     template <typename Stack>
@@ -87,35 +163,45 @@ public:
     using input_iterator = size_t;
     using input_type = transaction::input;
     using script = system::chain::script_view;
-    using script_handle = script;
+    using script_handle = archive_script;
     using operation = system::chain::operation_view;
     using op_iterator = script::const_iterator;
     using witness = archive_witness;
 
+    static input_iterator to_input(const transaction&, size_t index) NOEXCEPT
+    {
+        return index;
+    }
+
     archive_program_source(const transaction& tx, input_iterator input)
         NOEXCEPT
-      : tx_(tx), input_(input), script_(tx.input_script(input)),
+      : tx_(tx), input_(input), script_handle_(tx.input_script(input)),
+        script_(script_handle_.data()), input_witness_(tx.input_witness(input)),
         value_(max_uint64),
         version_(system::chain::script_version::unversioned), spender_(true)
     {
+        BC_ASSERT(input_witness_.is_valid());
     }
 
     archive_program_source(const archive_program_source& other,
         const script_handle& script) NOEXCEPT
-      : tx_(other.tx_), input_(other.input_), script_(script),
-        value_(other.value_), version_(other.version_),
-        witness_(other.witness_), tapleaf_(other.tapleaf_)
+      : tx_(other.tx_), input_(other.input_), script_handle_(script),
+        script_(script_handle_.data()), input_witness_(other.input_witness_),
+        value_(other.value_), version_(other.version_), stack_(other.stack_),
+        tapleaf_(other.tapleaf_)
     {
     }
 
     archive_program_source(const transaction& tx, input_iterator input,
         const script_handle& script, system::chain::script_version version,
-        const witness& witness,
+        const witness& stack,
         const system::hash_cptr& tapleaf={}) NOEXCEPT
-      : tx_(tx), input_(input), script_(script),
+      : tx_(tx), input_(input), script_handle_(script),
+        script_(script_handle_.data()), input_witness_(stack.source()),
         value_(tx.input_at(input).prevout_value), version_(version),
-        witness_(witness), tapleaf_(tapleaf)
+        stack_(stack), tapleaf_(tapleaf)
     {
+        BC_ASSERT(input_witness_.is_valid());
     }
 
     const transaction& tx() const NOEXCEPT
@@ -131,6 +217,157 @@ public:
     const script& script_ref() const NOEXCEPT
     {
         return script_;
+    }
+
+    bool has_prevout() const NOEXCEPT
+    {
+        return !input().prevout_row.is_terminal();
+    }
+
+    script_handle prevout_script() const NOEXCEPT
+    {
+        BC_ASSERT(has_prevout());
+        return script_handle{ tx_.prevout_script(input_) };
+    }
+
+    bool script_empty() const NOEXCEPT
+    {
+        return script_.empty();
+    }
+
+    bool witness_empty() const NOEXCEPT
+    {
+        return input_witness_.empty();
+    }
+
+    bool is_pay_to_script_hash(uint32_t active_flags) const NOEXCEPT
+    {
+        return script_.is_pay_to_script_hash(active_flags);
+    }
+
+    bool is_pay_to_witness(uint32_t active_flags) const NOEXCEPT
+    {
+        return script_.is_pay_to_witness(active_flags);
+    }
+
+    bool is_relaxed_push_pattern() const NOEXCEPT
+    {
+        return script_.is_relaxed_push_pattern();
+    }
+
+    bool is_nominal_push_pattern() const NOEXCEPT
+    {
+        return script_.is_nominal_push_pattern();
+    }
+
+    system::chain::script_version version(
+        const script_handle& program) const NOEXCEPT
+    {
+        return script{ program.data() }.version();
+    }
+
+    script_handle to_script(const system::data_slice& data) const NOEXCEPT
+    {
+        return script_handle{ data };
+    }
+
+    system::code extract_segwit(script_handle& out_script,
+        witness& out_stack, const script_handle& program) const NOEXCEPT
+    {
+        using namespace system;
+        using namespace system::chain;
+        const script program_view{ program.data() };
+        BC_ASSERT(program_view.version() == script_version::segwit);
+        const auto witness_program = program_view.witness_program();
+        const auto elements = input_witness_.elements();
+        out_stack = witness{ input_witness_, elements };
+
+        switch (witness_program.size())
+        {
+            case short_hash_size:
+                out_script = script_handle::to_pay_key_hash(witness_program);
+                return elements == two ? system::error::script_success :
+                    system::error::invalid_witness;
+
+            case hash_size:
+            {
+                if (is_zero(elements))
+                    return system::error::invalid_witness;
+
+                const auto script = input_witness_.back();
+                const auto hash = accumulator<sha256>::hash(script.size(),
+                    script.data());
+                out_script = script_handle{ script };
+                out_stack = witness{ input_witness_, sub1(elements) };
+                return witness_program == data_slice{ hash } ?
+                    system::error::script_success :
+                    system::error::invalid_witness;
+            }
+
+            default:
+                return system::error::invalid_witness;
+        }
+    }
+
+    system::code extract_taproot(system::hash_cptr& out_leaf,
+        script_handle& out_script, witness& out_stack,
+        const script_handle& program) const NOEXCEPT
+    {
+        using namespace system;
+        using namespace system::chain;
+        const script program_view{ program.data() };
+        BC_ASSERT(program_view.version() == script_version::taproot);
+        const auto witness_program = program_view.witness_program();
+        auto elements = input_witness_.elements();
+
+        if (witness_program.size() != ec_xonly_size)
+        {
+            out_script = script_handle::success();
+            out_stack = {};
+            return system::error::script_success;
+        }
+
+        if (!input_witness_.annex().empty())
+            --elements;
+
+        if (elements > one)
+        {
+            auto element = input_witness_.begin();
+            std::advance(element, elements - two);
+            const auto tapleaf = *element++;
+            const auto control = *element;
+            if (!tapscript::is_control(control))
+                return system::error::invalid_witness;
+
+            const auto version = bit_and(control.front(), tapscript_mask);
+            const auto leaf = taproot::leaf_hash(version,
+                script{ tapleaf });
+            const auto& key = unsafe_array_cast<uint8_t, ec_xonly_size>(
+                witness_program.data());
+            if (!taproot::verify_commit(control, key, leaf))
+                return system::error::invalid_commitment;
+
+            out_stack = {};
+            if (version != tapscript_version)
+            {
+                out_script = script_handle::success();
+                return system::error::script_success;
+            }
+
+            out_leaf = to_shared(leaf);
+            out_script = script_handle{ tapleaf };
+            out_stack = witness{ input_witness_, elements - two };
+            return system::error::script_success;
+        }
+
+        if (is_one(elements))
+        {
+            out_script = script_handle::checksig();
+            out_stack = witness{ input_witness_, one, witness_program };
+            return system::error::script_success;
+        }
+
+        return system::error::invalid_witness;
     }
 
     bool is_input_script() const NOEXCEPT
@@ -160,18 +397,18 @@ public:
 
     size_t witness_size() const NOEXCEPT
     {
-        return tx_.input_witness(input_).size();
+        return input_witness_.size();
     }
 
     bool is_witness_push_size() const NOEXCEPT
     {
-        return witness_.is_push_size();
+        return stack_.is_push_size();
     }
 
     template <typename Stack>
     Stack initial_stack() const NOEXCEPT
     {
-        return witness_.template initial_stack<Stack>();
+        return stack_.template initial_stack<Stack>();
     }
 
     void set_subscript(size_t position) NOEXCEPT
@@ -315,10 +552,12 @@ private:
 
     const transaction& tx_;
     const input_iterator input_;
+    const script_handle script_handle_;
     const script script_;
+    const system::chain::witness_view input_witness_;
     const uint64_t value_;
     const system::chain::script_version version_;
-    const witness witness_{};
+    const witness stack_{};
     const system::hash_cptr tapleaf_{};
     size_t offset_{};
     uint32_t separator_{ system::chain::default_separators };

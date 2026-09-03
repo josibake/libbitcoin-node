@@ -116,11 +116,122 @@ public:
         };
     }
 
+    chain::block spending_block(const chain::script& input_script,
+        const chain::witness& input_witness,
+        const chain::script& prevout_script) const
+    {
+        chain::transaction parent
+        {
+            1u,
+            chain::inputs
+            {
+                chain::input{ chain::point{},
+                    chain::script{ base16_chunk("0101"), false },
+                    max_input_sequence }
+            },
+            chain::outputs{ chain::output{ 1'000u, prevout_script } },
+            0u
+        };
+        chain::transaction spender
+        {
+            2u,
+            chain::inputs
+            {
+                chain::input{ chain::point{ parent.hash(false), 0u },
+                    input_script, input_witness, max_input_sequence }
+            },
+            chain::outputs
+            {
+                chain::output{ 500u,
+                    chain::script{ base16_chunk("51"), false } }
+            },
+            0u
+        };
+        spender.inputs_ptr()->front()->prevout =
+            parent.outputs_ptr()->front();
+
+        return
+        {
+            chain::header
+            {
+                1u,
+                genesis_.hash(),
+                hash_digest{ 0x42_u8 },
+                1u,
+                1u,
+                1u
+            },
+            chain::transactions{ parent, spender }
+        };
+    }
+
+    code connect(const chain::script& input_script,
+        const chain::witness& input_witness,
+        const chain::script& prevout_script, uint32_t active_flags)
+    {
+        const auto candidate = spending_block(input_script, input_witness,
+            prevout_script);
+        const auto& canonical = *candidate.transactions_ptr()->at(1u);
+        const chain::context state{ active_flags };
+        const auto expected = machine::interpreter<
+            machine::contiguous_stack>::connect(state, canonical, 0u);
+
+        BOOST_REQUIRE(query_.set(candidate,
+            database::context{ 0u, 1u, 0u }, false, false));
+        const auto frame = query_.get_block_frame(
+            query_.to_header(candidate.hash()));
+        auto access = query_.get_block_access(frame);
+        BOOST_REQUIRE(frame);
+        BOOST_REQUIRE(access);
+        BOOST_REQUIRE_EQUAL(frame.transactions().size(), 2u);
+
+        const node::archive_transaction archived{ frame, access, 1u };
+        BOOST_REQUIRE(archived);
+        using stack = machine::view_contiguous_stack;
+        using program = machine::program<stack,
+            node::archive_program_source>;
+        using interpreter = machine::interpreter<stack, program>;
+        const auto actual = interpreter::connect(state, archived, 0u);
+        BOOST_CHECK_EQUAL(actual, expected);
+        return actual;
+    }
+
     database::settings settings_;
     node::store store_;
     node::query query_;
     chain::block genesis_;
 };
+
+static constexpr auto taproot_rules = flags::bip141_rule |
+    flags::bip143_rule | flags::bip341_rule | flags::bip342_rule;
+static const data_chunk tapleaf_script{ to_value(opcode::push_positive_1) };
+static const auto c0_program = base16_chunk(
+    "81d6ccecd0da56aafd816eb5548c4aec7342287fe7cdd2781140d2d162f0f88a");
+static const auto c0_control = base16_chunk(
+    "c0d6889cb081036e0faefa3a35157ad71086b123b2b144b649798b494c300a961d");
+static const auto c2_program = base16_chunk(
+    "f608ee80bd1b9cf910a33d91a31f2d67ebe8994e2c8ce62dad6697be5d36b334");
+static const auto c2_control = base16_chunk(
+    "c2d6889cb081036e0faefa3a35157ad71086b123b2b144b649798b494c300a961d");
+
+static chain::script taproot_prevout(const data_chunk& program) NOEXCEPT
+{
+    return chain::script{ script::to_pay_witness_taproot_pattern(
+        unsafe_array_cast<uint8_t, hash_size>(program.data())) };
+}
+
+BOOST_AUTO_TEST_CASE(archive_script__copy__rebinds_inline_storage)
+{
+    const short_hash program{ 0x42_u8 };
+    const auto expected = chain::script{
+        script::to_pay_key_hash_pattern(program) }.to_data(false);
+    const auto original = node::archive_script::to_pay_key_hash(program);
+    const auto copy = original;
+
+    BOOST_CHECK_EQUAL(original.data(), data_slice{ expected });
+    BOOST_CHECK_EQUAL(copy.data(), data_slice{ expected });
+    BOOST_CHECK_NE(original.data().data(), copy.data().data());
+}
 
 BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__canonical_matrix,
     archive_fixture)
@@ -278,7 +389,7 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__run__borrows_archive_script,
 
     // Borrowed push, verify, leaving the input-script true on a clean stack.
     const auto bytes = base16_chunk("010169");
-    const chain::script_view script{ bytes };
+    const node::archive_script script{ bytes };
     interpreter output{ std::move(input), script };
     BOOST_REQUIRE(!output.run());
     BOOST_CHECK(output.is_true(true));
@@ -311,13 +422,152 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__witness__borrows_stack_elements,
     using interpreter = machine::interpreter<stack, program>;
     const chain::signatures capture{};
     const data_chunk bytes{ to_value(opcode::equal) };
-    const chain::script_view script{ bytes };
+    const node::archive_script script{ bytes };
     constexpr auto active = flags::bip141_rule | flags::bip143_rule;
 
     interpreter instance{ archived, 0u, script, active,
         script_version::segwit, witness, capture };
     BOOST_REQUIRE(!instance.run());
     BOOST_CHECK(instance.is_true(true));
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__legacy__canonical,
+    archive_fixture)
+{
+    const chain::script input{ operations{ { opcode::push_positive_1 } } };
+    const chain::script prevout{ operations
+    {
+        { opcode::push_positive_1 },
+        { opcode::equal }
+    }};
+    BOOST_CHECK_EQUAL(connect(input, {}, prevout, flags::no_rules),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2sh__canonical,
+    archive_fixture)
+{
+    const chain::script embedded{ operations{ { opcode::push_positive_1 } } };
+    const auto bytes = embedded.to_data(false);
+    const chain::script input{ operations{ operation{ bytes, false } } };
+    const chain::script prevout{ script::to_pay_script_hash_pattern(
+        bitcoin_short_hash(bytes)) };
+    BOOST_CHECK_EQUAL(connect(input, {}, prevout, flags::bip16_rule),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2wsh__canonical,
+    archive_fixture)
+{
+    const data_chunk bytes{ to_value(opcode::push_positive_1) };
+    const chain::script prevout{ script::to_pay_witness_script_hash_pattern(
+        sha256_hash(bytes)) };
+    const chain::witness witness{ data_stack{ bytes } };
+    BOOST_CHECK_EQUAL(connect({}, witness, prevout,
+        flags::bip141_rule | flags::bip143_rule),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__nested_p2sh_p2wsh__canonical,
+    archive_fixture)
+{
+    const data_chunk witness_script{ to_value(opcode::push_positive_1) };
+    const chain::script program{ script::to_pay_witness_script_hash_pattern(
+        sha256_hash(witness_script)) };
+    const auto program_bytes = program.to_data(false);
+    const chain::script input{ operations{
+        operation{ program_bytes, false } } };
+    const chain::script prevout{ script::to_pay_script_hash_pattern(
+        bitcoin_short_hash(program_bytes)) };
+    const chain::witness witness{ data_stack{ witness_script } };
+    BOOST_CHECK_EQUAL(connect(input, witness, prevout, flags::bip16_rule |
+        flags::bip141_rule | flags::bip143_rule),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__p2wsh_wrong_hash__canonical,
+    archive_fixture)
+{
+    const data_chunk committed{ to_value(opcode::push_positive_1) };
+    const data_chunk witnessed{ to_value(opcode::push_positive_2) };
+    const chain::script prevout{ script::to_pay_witness_script_hash_pattern(
+        sha256_hash(committed)) };
+    const chain::witness witness{ data_stack{ witnessed } };
+    BOOST_CHECK_EQUAL(connect({}, witness, prevout,
+        flags::bip141_rule | flags::bip143_rule),
+        system::error::invalid_witness);
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2wpkh__canonical,
+    archive_fixture)
+{
+    const auto key = base16_chunk(
+        "03dcfd9e580de35d8c2060d76dbf9e5561fe20febd2e64380e860a4d59f15ac864");
+    const chain::script prevout{ script::to_pay_witness_key_hash_pattern(
+        bitcoin_short_hash(key)) };
+    const chain::witness witness{ data_stack{ { 0x01_u8 }, key } };
+    BOOST_CHECK_NE(connect({}, witness, prevout,
+        flags::bip141_rule | flags::bip143_rule),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__taproot_script__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script, c0_control } };
+    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules),
+        system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__taproot_script_with_annex__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script, c0_control,
+        { taproot_annex_prefix, 0xaa_u8 } } };
+    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules), system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__taproot_bad_commitment__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script, c0_control } };
+    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c2_program),
+        taproot_rules), system::error::invalid_commitment);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__taproot_future_leaf__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script, c2_control } };
+    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c2_program),
+        taproot_rules), system::error::script_success);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__taproot_bad_control__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script,
+        data_chunk(ec_xonly_size, 0xc2_u8) } };
+    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c2_program),
+        taproot_rules), system::error::invalid_witness);
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__connect__taproot_key_with_annex__canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ { 0x24_u8 },
+        { taproot_annex_prefix, 0xaa_u8 } } };
+    BOOST_CHECK_NE(connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules), system::error::script_success);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
