@@ -50,6 +50,7 @@ src_libbitcoin_node_la_LIBADD = \
     ${libbitcoin_network_LIBS}
 
 src_libbitcoin_node_la_SOURCES = \
+    ${srcdir}/../../src/archive_transaction.cpp \
     ${srcdir}/../../src/block_arena.cpp \
     ${srcdir}/../../src/block_memory.cpp \
     ${srcdir}/../../src/configuration.cpp \
@@ -103,6 +104,7 @@ include_bitcoin_nodedir = \
     ${includedir}/bitcoin/node
 
 include_bitcoin_node_HEADERS = \
+    ${srcdir}/../../include/bitcoin/node/archive_transaction.hpp \
     ${srcdir}/../../include/bitcoin/node/block_arena.hpp \
     ${srcdir}/../../include/bitcoin/node/block_memory.hpp \
     ${srcdir}/../../include/bitcoin/node/chase.hpp \
@@ -211,6 +213,7 @@ test_libbitcoin_node_test_LDADD = \
     ${src_libbitcoin_node_la_LIBADD}
 
 test_libbitcoin_node_test_SOURCES = \
+    ${srcdir}/../../test/archive_transaction.cpp \
     ${srcdir}/../../test/block_arena.cpp \
     ${srcdir}/../../test/block_memory.cpp \
     ${srcdir}/../../test/channel_peer.cpp \
