@@ -165,6 +165,83 @@ public:
         };
     }
 
+    chain::block signed_pay_key_hash_block() const
+    {
+        const ec_secret secret{ 0x42_u8 };
+        ec_compressed key{};
+        BOOST_REQUIRE(secret_to_public(key, secret));
+        const data_chunk key_data{ key.begin(), key.end() };
+        const chain::script prevout_script{
+            script::to_pay_key_hash_pattern(bitcoin_short_hash(key_data)) };
+        const chain::transaction parent
+        {
+            1u,
+            chain::inputs
+            {
+                chain::input{ chain::point{},
+                    chain::script{ base16_chunk("0101"), false },
+                    max_input_sequence }
+            },
+            chain::outputs{ chain::output{ 1'000u, prevout_script } },
+            0u
+        };
+        const chain::point previous{ parent.hash(false), 0u };
+        const chain::outputs outputs
+        {
+            chain::output{ 500u,
+                chain::script{ base16_chunk("51"), false } }
+        };
+        chain::transaction unsigned_spender
+        {
+            1u,
+            chain::inputs
+            {
+                chain::input{ previous, chain::script{},
+                    max_input_sequence }
+            },
+            outputs,
+            0u
+        };
+        unsigned_spender.inputs_ptr()->front()->prevout =
+            parent.outputs_ptr()->front();
+
+        endorsement signature{};
+        BOOST_REQUIRE(unsigned_spender.create_endorsement(signature, secret,
+            prevout_script, 0u, 1'000u, coverage::hash_all,
+            script_version::unversioned, flags::no_rules));
+        const chain::script input_script{ operations
+        {
+            operation{ signature, false },
+            operation{ key_data, false }
+        }};
+        chain::transaction spender
+        {
+            1u,
+            chain::inputs
+            {
+                chain::input{ previous, input_script, max_input_sequence }
+            },
+            outputs,
+            0u
+        };
+        spender.inputs_ptr()->front()->prevout =
+            parent.outputs_ptr()->front();
+
+        return
+        {
+            chain::header
+            {
+                1u,
+                genesis_.hash(),
+                hash_digest{ 0x42_u8 },
+                1u,
+                1u,
+                1u
+            },
+            chain::transactions{ parent, spender }
+        };
+    }
+
     code connect(const chain::script& input_script,
         const chain::witness& input_witness,
         const chain::script& prevout_script, uint32_t active_flags)
@@ -355,6 +432,53 @@ BOOST_FIXTURE_TEST_CASE(archive_transaction__signature_hash__missing_prevout,
         script_version::taproot, coverage::hash_default, active));
     BOOST_CHECK(!archived.signature_hash(out, 0u, subscript, 0u, tapleaf,
         script_version::taproot, coverage::all_anyone_can_pay, active));
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__capture__pay_key_hash_digest_is_canonical,
+    archive_fixture)
+{
+    const auto candidate = signed_pay_key_hash_block();
+    const auto& canonical = *candidate.transactions_ptr()->at(1u);
+    const chain::context state{ flags::bip16_rule };
+    auto& rows = signatures::ecdsa_rows();
+    rows.clear();
+
+    hash_digest expected{};
+    const signatures canonical_capture{ .enabled = true };
+    BOOST_REQUIRE(!canonical.connect(state, canonical_capture));
+    BOOST_REQUIRE(canonical_capture.batched.load());
+    BOOST_REQUIRE_EQUAL(rows.groups(), one);
+    rows.for_each([&](const hash_digest& digest, auto, auto) NOEXCEPT
+    {
+        expected = digest;
+    });
+    BOOST_REQUIRE(rows.verify());
+    rows.clear();
+
+    BOOST_REQUIRE(query_.set(candidate,
+        database::context{ 0u, 1u, 0u }, false, false));
+    const auto frame = query_.get_block_frame(
+        query_.to_header(candidate.hash()));
+    auto access = query_.get_block_access(frame);
+    BOOST_REQUIRE(frame);
+    BOOST_REQUIRE(access);
+
+    const node::archive_transaction archived{ frame, access, 1u };
+    const signatures archive_capture{ .enabled = true };
+    BOOST_REQUIRE(archived);
+    BOOST_REQUIRE(!archived.connect(state, archive_capture));
+    BOOST_REQUIRE(archive_capture.batched.load());
+    BOOST_REQUIRE_EQUAL(rows.groups(), one);
+
+    hash_digest actual{};
+    rows.for_each([&](const hash_digest& digest, auto, auto) NOEXCEPT
+    {
+        actual = digest;
+    });
+    BOOST_CHECK_EQUAL(actual, expected);
+    BOOST_CHECK(rows.verify());
+    rows.clear();
 }
 
 BOOST_FIXTURE_TEST_CASE(archive_program_source__run__borrows_archive_script,
