@@ -170,7 +170,6 @@ private:
     using missed = signatures::miss;
 
     // Capture handlers.
-    void do_log(const system::chain::script& missed) NOEXCEPT;
     void do_fire(missed miss, size_t count) NOEXCEPT;
 
     // Capture helpers.

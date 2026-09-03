@@ -36,13 +36,6 @@ BC_PUSH_WARNING(NO_THROW_IN_NOEXCEPT)
 // ----------------------------------------------------------------------------
 // private
 
-void chaser_validate::do_log(const script& ) NOEXCEPT
-{
-    // Enable for a game of whack-a-mole.
-    ////LOGA("Sigop @ " << ctx.height << " -> "
-    ////    << missed.to_string(flags::all_rules));
-}
-
 void chaser_validate::do_fire(missed miss, size_t count) NOEXCEPT
 {
     switch (miss)
@@ -73,7 +66,6 @@ signatures chaser_validate::get_capture(const header_link& link) NOEXCEPT
     return signatures
     {
         .enabled = true,
-        .log = BIND_THIS(do_log, _1),
         .fire = BIND_THIS(do_fire, _1, _2)
     };
 }

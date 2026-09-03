@@ -499,7 +499,8 @@ public:
 
     void log(const system::chain::signatures& capture) const NOEXCEPT
     {
-        capture.log(system::chain::script{ script_.data(), false });
+        if (capture.log)
+            capture.log(system::chain::script{ script_.data(), false });
     }
 
 private:
