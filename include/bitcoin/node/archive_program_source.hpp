@@ -440,29 +440,19 @@ public:
     }
 
     bool signature_hash(system::hash_digest& out,
-        const system::chunk_xptr& endorsement, uint8_t sighash_flags,
+        const system::data_slice& endorsement, uint8_t sighash_flags,
         uint32_t active_flags) const NOEXCEPT
     {
-        return generate(out, subscript(system::data_slice{ *endorsement },
-            active_flags), sighash_flags, active_flags);
+        return generate(out, subscript(endorsement, active_flags),
+            sighash_flags, active_flags);
     }
 
     bool signature_hash(system::hash_digest& out,
-        const system::chunk_xptrs& endorsements, uint8_t sighash_flags,
+        std::span<const system::data_slice> endorsements,
+        uint8_t sighash_flags,
         uint32_t active_flags) const NOEXCEPT
     {
-        using namespace system;
-        using namespace system::chain;
-        std::array<data_slice, max_multisig_public_keys> slices{};
-        if (endorsements.size() > slices.size())
-            return false;
-
-        auto slice = slices.begin();
-        for (const auto& endorsement: endorsements)
-            *slice++ = data_slice{ *endorsement };
-
-        return generate(out, subscript(std::span<const data_slice>{
-            slices.data(), endorsements.size() }, active_flags),
+        return generate(out, subscript(endorsements, active_flags),
             sighash_flags, active_flags);
     }
 
