@@ -284,4 +284,40 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__run__borrows_archive_script,
     BOOST_CHECK(output.is_true(true));
 }
 
+BOOST_FIXTURE_TEST_CASE(archive_program_source__witness__borrows_stack_elements,
+    archive_fixture)
+{
+    const auto tx = transaction();
+    const auto archived_block = block(tx);
+    BOOST_REQUIRE(query_.set(archived_block,
+        database::context{ 0u, 1u, 0u }, false, false));
+
+    const auto frame = query_.get_block_frame(
+        query_.to_header(archived_block.hash()));
+    auto access = query_.get_block_access(frame);
+    BOOST_REQUIRE(frame);
+    BOOST_REQUIRE(access);
+
+    const node::archive_transaction archived{ frame, access, 0u };
+    BOOST_REQUIRE(archived);
+
+    const chain::witness_view serialized{ archived.input_witness(0u) };
+    BOOST_REQUIRE(serialized.is_valid());
+    const data_chunk appended{ 0x01_u8 };
+    const node::archive_witness witness{ serialized, one, appended };
+
+    using stack = machine::view_contiguous_stack;
+    using program = machine::program<stack, node::archive_program_source>;
+    using interpreter = machine::interpreter<stack, program>;
+    const chain::signatures capture{};
+    const data_chunk bytes{ to_value(opcode::equal) };
+    const chain::script_view script{ bytes };
+    constexpr auto active = flags::bip141_rule | flags::bip143_rule;
+
+    interpreter instance{ archived, 0u, script, active,
+        script_version::segwit, witness, capture };
+    BOOST_REQUIRE(!instance.run());
+    BOOST_CHECK(instance.is_true(true));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

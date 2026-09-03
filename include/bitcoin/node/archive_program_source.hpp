@@ -27,6 +27,57 @@
 namespace libbitcoin {
 namespace node {
 
+/// A selected prefix of a serialized witness, with one optional borrowed
+/// element appended. Projection creates only the mutable interpreter stack;
+/// element bytes remain in their original storage.
+class archive_witness final
+{
+public:
+    DEFAULT_COPY_MOVE_DESTRUCT(archive_witness);
+
+    constexpr archive_witness() NOEXCEPT = default;
+
+    archive_witness(const system::chain::witness_view& witness,
+        size_t elements, const system::data_slice& appended={}) NOEXCEPT
+      : witness_(witness), elements_(elements), appended_(appended)
+    {
+        BC_ASSERT(witness_.is_valid() && elements_ <= witness_.elements());
+    }
+
+    bool is_push_size() const NOEXCEPT
+    {
+        auto element = witness_.begin();
+        for (size_t index{}; index < elements_; ++index, ++element)
+            if (element->size() > system::chain::max_push_data_size)
+                return false;
+
+        return appended_.empty() ||
+            appended_.size() <= system::chain::max_push_data_size;
+    }
+
+    template <typename Stack>
+    Stack initial_stack() const NOEXCEPT
+    {
+        const auto append = !appended_.empty();
+        Stack out(elements_ + to_int<size_t>(append));
+        auto output = out.begin();
+        auto element = witness_.begin();
+
+        for (size_t index{}; index < elements_; ++index, ++element)
+            *output++ = typename Stack::value_type{ *element };
+
+        if (append)
+            *output = typename Stack::value_type{ appended_ };
+
+        return out;
+    }
+
+private:
+    system::chain::witness_view witness_{};
+    size_t elements_{};
+    system::data_slice appended_{};
+};
+
 /// Program relationship over immutable archive bytes. The transaction and
 /// its scoped archive access must outlive this object and its script views.
 class BCN_API archive_program_source final
@@ -39,7 +90,7 @@ public:
     using script_handle = script;
     using operation = system::chain::operation_view;
     using op_iterator = script::const_iterator;
-    using witness = system::chunk_cptrs_ptr;
+    using witness = archive_witness;
 
     archive_program_source(const transaction& tx, input_iterator input)
         NOEXCEPT
@@ -59,7 +110,7 @@ public:
 
     archive_program_source(const transaction& tx, input_iterator input,
         const script_handle& script, system::chain::script_version version,
-        const system::chunk_cptrs_ptr& witness,
+        const witness& witness,
         const system::hash_cptr& tapleaf={}) NOEXCEPT
       : tx_(tx), input_(input), script_(script),
         value_(tx.input_at(input).prevout_value), version_(version),
@@ -114,15 +165,13 @@ public:
 
     bool is_witness_push_size() const NOEXCEPT
     {
-        BC_ASSERT(witness_);
-        return system::chain::witness::is_push_size(*witness_);
+        return witness_.is_push_size();
     }
 
     template <typename Stack>
     Stack initial_stack() const NOEXCEPT
     {
-        BC_ASSERT(witness_);
-        return system::projection<Stack>(*witness_);
+        return witness_.template initial_stack<Stack>();
     }
 
     void set_subscript(size_t position) NOEXCEPT
@@ -269,7 +318,7 @@ private:
     const script script_;
     const uint64_t value_;
     const system::chain::script_version version_;
-    const system::chunk_cptrs_ptr witness_{};
+    const witness witness_{};
     const system::hash_cptr tapleaf_{};
     size_t offset_{};
     uint32_t separator_{ system::chain::default_separators };
