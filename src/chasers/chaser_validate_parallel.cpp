@@ -19,6 +19,7 @@
 #include <bitcoin/node/chasers/chaser_validate.hpp>
 
 #include <shared_mutex>
+#include <bitcoin/node/archive_transaction.hpp>
 #include <bitcoin/node/define.hpp>
 
 namespace libbitcoin {
@@ -61,7 +62,8 @@ void chaser_validate::validate_block(const header_link& link,
     else if ((ec = validate(batched, capturing, bypass, *block, link,
         ctx)))
     {
-        if (!query.set_block_unconfirmable(link))
+        if (!node::error::error_category::contains(ec) &&
+            !query.set_block_unconfirmable(link))
             ec = error::validate5;
     }
 
@@ -114,11 +116,39 @@ code chaser_validate::validate(bool& batched, bool& capturing, bool bypass,
         if ((ec = block.accept(ctx, subsidy_interval_, initial_subsidy_)))
             return ec;
 
+        const auto frame = query.get_block_frame(link);
+        if (!frame || frame.transactions().size() != block.transactions())
+            return error::validate6;
+
         // Initialize deferred capture (appends to this thread's accumulators).
         const auto capture = get_capture(link);
         capturing = capture.enabled;
 
-        ec = block.connect(ctx, capture);
+        {
+            // Archive slices are valid only within this access scope. No
+            // database operation may run until all interpreters are gone.
+            auto access = query.get_block_access(frame);
+            if (!access)
+            {
+                ec = error::validate6;
+            }
+            else
+            {
+                for (size_t index{ one };
+                    index < frame.transactions().size(); ++index)
+                {
+                    const archive_transaction tx{ frame, access, index };
+                    if (!tx)
+                    {
+                        ec = error::validate6;
+                        break;
+                    }
+
+                    if ((ec = tx.connect(ctx, capture)))
+                        break;
+                }
+            }
+        }
 
         // At least one deferred check was captured (batch completion).
         batched = capture.batched;

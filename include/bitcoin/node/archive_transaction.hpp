@@ -55,6 +55,10 @@ public:
     system::data_slice input_witness(size_t index) const NOEXCEPT;
     system::data_slice prevout_script(size_t index) const NOEXCEPT;
 
+    system::code connect(const system::chain::context& ctx,
+        const system::chain::signatures& capture) const NOEXCEPT;
+    system::code connect(const system::chain::context& ctx) const NOEXCEPT;
+
     bool signature_hash(system::hash_digest& out, size_t input,
         const system::chain::script_subview& subscript, uint64_t value,
         const system::hash_cptr& tapleaf, system::chain::script_version version,
@@ -116,6 +120,8 @@ private:
     bool is_coinbase() const NOEXCEPT;
     bool has_prevout(size_t input) const NOEXCEPT;
     bool has_prevouts() const NOEXCEPT;
+    system::code connect_input(const system::chain::context& ctx,
+        size_t input, const system::chain::signatures& capture) const NOEXCEPT;
     system::data_slice annex(size_t input) const NOEXCEPT;
     static void write_script(system::writer& sink,
         const system::data_slice& script) NOEXCEPT;

@@ -173,8 +173,7 @@ public:
             prevout_script);
         const auto& canonical = *candidate.transactions_ptr()->at(1u);
         const chain::context state{ active_flags };
-        const auto expected = machine::interpreter<
-            machine::contiguous_stack>::connect(state, canonical, 0u);
+        const auto expected = canonical.connect(state);
 
         BOOST_REQUIRE(query_.set(candidate,
             database::context{ 0u, 1u, 0u }, false, false));
@@ -187,11 +186,7 @@ public:
 
         const node::archive_transaction archived{ frame, access, 1u };
         BOOST_REQUIRE(archived);
-        using stack = machine::view_contiguous_stack;
-        using program = machine::program<stack,
-            node::archive_program_source>;
-        using interpreter = machine::interpreter<stack, program>;
-        const auto actual = interpreter::connect(state, archived, 0u);
+        const auto actual = archived.connect(state);
         BOOST_CHECK_EQUAL(actual, expected);
         return actual;
     }
@@ -440,8 +435,38 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__legacy__canonical,
         { opcode::push_positive_1 },
         { opcode::equal }
     }};
-    BOOST_CHECK_EQUAL(connect(input, {}, prevout, flags::no_rules),
-        system::error::script_success);
+    BOOST_CHECK(!connect(input, {}, prevout, flags::no_rules));
+}
+
+BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__roller__canonical,
+    archive_fixture)
+{
+    const chain::script input{ operations
+    {
+        { opcode::push_positive_1 },
+        { opcode::push_size_0 }
+    }};
+    const chain::script prevout{ operations{ { opcode::roll } } };
+    BOOST_CHECK(!connect(input, {}, prevout, flags::no_rules));
+}
+
+BOOST_FIXTURE_TEST_CASE(
+    archive_transaction__connect__missing_prevout__expected,
+    archive_fixture)
+{
+    const auto candidate = block(transaction(false));
+    BOOST_REQUIRE(query_.set(candidate,
+        database::context{ 0u, 1u, 0u }, false, false));
+    const auto frame = query_.get_block_frame(
+        query_.to_header(candidate.hash()));
+    auto access = query_.get_block_access(frame);
+    BOOST_REQUIRE(frame);
+    BOOST_REQUIRE(access);
+
+    const node::archive_transaction archived{ frame, access, 0u };
+    BOOST_REQUIRE(archived);
+    BOOST_CHECK_EQUAL(archived.connect(chain::context{}),
+        system::error::missing_previous_output);
 }
 
 BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2sh__canonical,
@@ -452,8 +477,7 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2sh__canonical,
     const chain::script input{ operations{ operation{ bytes, false } } };
     const chain::script prevout{ script::to_pay_script_hash_pattern(
         bitcoin_short_hash(bytes)) };
-    BOOST_CHECK_EQUAL(connect(input, {}, prevout, flags::bip16_rule),
-        system::error::script_success);
+    BOOST_CHECK(!connect(input, {}, prevout, flags::bip16_rule));
 }
 
 BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2wsh__canonical,
@@ -463,9 +487,8 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2wsh__canonical,
     const chain::script prevout{ script::to_pay_witness_script_hash_pattern(
         sha256_hash(bytes)) };
     const chain::witness witness{ data_stack{ bytes } };
-    BOOST_CHECK_EQUAL(connect({}, witness, prevout,
-        flags::bip141_rule | flags::bip143_rule),
-        system::error::script_success);
+    BOOST_CHECK(!connect({}, witness, prevout,
+        flags::bip141_rule | flags::bip143_rule));
 }
 
 BOOST_FIXTURE_TEST_CASE(
@@ -481,9 +504,8 @@ BOOST_FIXTURE_TEST_CASE(
     const chain::script prevout{ script::to_pay_script_hash_pattern(
         bitcoin_short_hash(program_bytes)) };
     const chain::witness witness{ data_stack{ witness_script } };
-    BOOST_CHECK_EQUAL(connect(input, witness, prevout, flags::bip16_rule |
-        flags::bip141_rule | flags::bip143_rule),
-        system::error::script_success);
+    BOOST_CHECK(!connect(input, witness, prevout, flags::bip16_rule |
+        flags::bip141_rule | flags::bip143_rule));
 }
 
 BOOST_FIXTURE_TEST_CASE(
@@ -508,18 +530,16 @@ BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__p2wpkh__canonical,
     const chain::script prevout{ script::to_pay_witness_key_hash_pattern(
         bitcoin_short_hash(key)) };
     const chain::witness witness{ data_stack{ { 0x01_u8 }, key } };
-    BOOST_CHECK_NE(connect({}, witness, prevout,
-        flags::bip141_rule | flags::bip143_rule),
-        system::error::script_success);
+    BOOST_CHECK(connect({}, witness, prevout,
+        flags::bip141_rule | flags::bip143_rule));
 }
 
 BOOST_FIXTURE_TEST_CASE(archive_program_source__connect__taproot_script__canonical,
     archive_fixture)
 {
     const chain::witness witness{ data_stack{ tapleaf_script, c0_control } };
-    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c0_program),
-        taproot_rules),
-        system::error::script_success);
+    BOOST_CHECK(!connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules));
 }
 
 BOOST_FIXTURE_TEST_CASE(
@@ -528,8 +548,8 @@ BOOST_FIXTURE_TEST_CASE(
 {
     const chain::witness witness{ data_stack{ tapleaf_script, c0_control,
         { taproot_annex_prefix, 0xaa_u8 } } };
-    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c0_program),
-        taproot_rules), system::error::script_success);
+    BOOST_CHECK(!connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules));
 }
 
 BOOST_FIXTURE_TEST_CASE(
@@ -546,8 +566,8 @@ BOOST_FIXTURE_TEST_CASE(
     archive_fixture)
 {
     const chain::witness witness{ data_stack{ tapleaf_script, c2_control } };
-    BOOST_CHECK_EQUAL(connect({}, witness, taproot_prevout(c2_program),
-        taproot_rules), system::error::script_success);
+    BOOST_CHECK(!connect({}, witness, taproot_prevout(c2_program),
+        taproot_rules));
 }
 
 BOOST_FIXTURE_TEST_CASE(
@@ -566,8 +586,8 @@ BOOST_FIXTURE_TEST_CASE(
 {
     const chain::witness witness{ data_stack{ { 0x24_u8 },
         { taproot_annex_prefix, 0xaa_u8 } } };
-    BOOST_CHECK_NE(connect({}, witness, taproot_prevout(c0_program),
-        taproot_rules), system::error::script_success);
+    BOOST_CHECK(connect({}, witness, taproot_prevout(c0_program),
+        taproot_rules));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

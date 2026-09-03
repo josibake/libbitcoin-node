@@ -18,6 +18,7 @@
  */
 #include <bitcoin/node/archive_transaction.hpp>
 
+#include <bitcoin/node/archive_program_source.hpp>
 #include <bitcoin/node/define.hpp>
 
 namespace libbitcoin {
@@ -110,6 +111,25 @@ data_slice archive_transaction::prevout_script(size_t index) const NOEXCEPT
     return bytes_.prevout_script(input_at(index));
 }
 
+code archive_transaction::connect(const context& ctx) const NOEXCEPT
+{
+    return connect(ctx, {});
+}
+
+code archive_transaction::connect(const context& ctx,
+    const signatures& capture) const NOEXCEPT
+{
+    BC_ASSERT(*this);
+    if (is_coinbase())
+        return system::error::transaction_success;
+
+    for (size_t input{}; input < inputs(); ++input)
+        if (const auto ec = connect_input(ctx, input, capture))
+            return ec;
+
+    return system::error::transaction_success;
+}
+
 bool archive_transaction::signature_hash(hash_digest& out, size_t input,
     const script_subview& subscript, uint64_t value,
     const hash_cptr& tapleaf, script_version version, uint8_t sighash_flags,
@@ -151,6 +171,30 @@ bool archive_transaction::has_prevouts() const NOEXCEPT
             return false;
 
     return true;
+}
+
+code archive_transaction::connect_input(const context& ctx, size_t input,
+    const signatures& capture) const NOEXCEPT
+{
+    using namespace machine;
+    using linked_program = program<view_linked_stack,
+        archive_program_source>;
+    using linked_interpreter = interpreter<view_linked_stack,
+        linked_program>;
+    using contiguous_program = program<view_contiguous_stack,
+        archive_program_source>;
+    using contiguous_interpreter = interpreter<view_contiguous_stack,
+        contiguous_program>;
+
+    if (!has_prevout(input))
+        return system::error::missing_previous_output;
+
+    const script_view script{ input_script(input) };
+    const script_view prevout{ prevout_script(input) };
+    if (script.is_roller() || prevout.is_roller())
+        return linked_interpreter::connect(ctx, *this, input, capture);
+
+    return contiguous_interpreter::connect(ctx, *this, input, capture);
 }
 
 data_slice archive_transaction::annex(size_t input) const NOEXCEPT
