@@ -69,6 +69,7 @@ void chaser_validate::process_batch(bool residual) NOEXCEPT
         if (closed())
         {
             draining_.store(false);
+            draining_.notify_all();
             return;
         }
 
@@ -82,11 +83,13 @@ void chaser_validate::process_batch(bool residual) NOEXCEPT
     if (!is_mature(residual))
     {
         draining_.store(false);
+        draining_.notify_all();
         return;
     }
 
     const auto ec = do_process_batch(false);
     draining_.store(false);
+    draining_.notify_all();
     if (ec == network::error::operation_canceled)
         return;
 
@@ -266,24 +269,16 @@ bool chaser_validate::enter_capture() NOEXCEPT
     // Wait for the batch to drain, then join the next writer epoch.
     while (true)
     {
-        while (draining_.load())
-        {
-            if (closed())
-                return false;
+        draining_.wait(true);
 
-            std::this_thread::yield();
-        }
+        if (closed())
+            return false;
 
         ++writers_;
         if (!draining_.load())
             return true;
 
         --writers_;
-
-        if (closed())
-            return false;
-
-        std::this_thread::yield();
     }
 }
 
