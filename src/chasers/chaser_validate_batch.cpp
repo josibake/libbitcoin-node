@@ -263,16 +263,28 @@ std::string chaser_validate::log_rate(const std::string& name,
 
 bool chaser_validate::enter_capture() NOEXCEPT
 {
-
-    // Capture bypassed by batch.
-    ++writers_;
-    if (draining_.load())
+    // Wait for the batch to drain, then join the next writer epoch.
+    while (true)
     {
-        --writers_;
-        return false;
-    }
+        while (draining_.load())
+        {
+            if (closed())
+                return false;
 
-    return true;
+            std::this_thread::yield();
+        }
+
+        ++writers_;
+        if (!draining_.load())
+            return true;
+
+        --writers_;
+
+        if (closed())
+            return false;
+
+        std::this_thread::yield();
+    }
 }
 
 void chaser_validate::exit_capture() NOEXCEPT

@@ -87,7 +87,7 @@ protected:
     virtual bool mark_invalids(header_links& prevalids,
         const header_links& invalids, bool startup) NOEXCEPT;
 
-    /// Turnstile (drain/commit exclusion without blocking writers).
+    /// Turnstile (drain/commit exclusion).
     virtual bool enter_capture() NOEXCEPT;
     virtual void exit_capture() NOEXCEPT;
 
