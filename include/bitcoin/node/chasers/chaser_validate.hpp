@@ -47,6 +47,62 @@ protected:
     using signatures = system::chain::signatures;
     using race = network::race_unity<const code&, const database::tx_link&>;
 
+    /// Capture writers share an epoch. A drain closes admission and owns the
+    /// next quiescent epoch until it explicitly reopens the turnstile.
+    class capture_turnstile final
+    {
+    public:
+        DELETE_COPY_MOVE(capture_turnstile);
+
+        capture_turnstile() NOEXCEPT = default;
+        ~capture_turnstile() NOEXCEPT = default;
+
+        /// True only for the caller that closes the current writer epoch.
+        bool begin_drain() NOEXCEPT
+        {
+            return !draining_.exchange(true);
+        }
+
+        /// No writer admitted before begin_drain remains in flight.
+        bool drained() const NOEXCEPT
+        {
+            return writers_.load() == 0u;
+        }
+
+        /// Reopen admission after the drain owner finishes with batch state.
+        void end_drain() NOEXCEPT
+        {
+            draining_.store(false);
+            draining_.notify_all();
+        }
+
+        /// Wait while a drain owner holds the closed epoch.
+        void wait_drain() const NOEXCEPT
+        {
+            draining_.wait(true);
+        }
+
+        /// Join the open epoch, or undo the tentative join if a drain won.
+        bool try_enter() NOEXCEPT
+        {
+            ++writers_;
+            if (!draining_.load())
+                return true;
+
+            --writers_;
+            return false;
+        }
+
+        void exit() NOEXCEPT
+        {
+            --writers_;
+        }
+
+    private:
+        std::atomic_bool draining_{};
+        std::atomic_size_t writers_{};
+    };
+
     /// Post a method in base or derived class in parallel (use PARALLEL).
     template <class Derived, typename Method, typename... Args>
     inline auto parallel(Method&& method, Args&&... args) NOEXCEPT
@@ -77,7 +133,7 @@ protected:
     virtual void notify_block(const code& ec, size_t height,
         const header_link& link, bool bypass, bool startup=false) NOEXCEPT;
 
-    /// Batching (lock-free, self-serviced by completing pool threads).
+    /// Batching (self-serviced by completing pool threads).
     /// Batch state is the store: sig tables carry rows, prevalid table
     /// carries the per-block link set (write-through, crash-durable).
     virtual code start_batch() NOEXCEPT;
@@ -87,7 +143,7 @@ protected:
     virtual bool mark_invalids(header_links& prevalids,
         const header_links& invalids, bool startup) NOEXCEPT;
 
-    /// Turnstile (drain/commit exclusion).
+    /// Turnstile (drain/commit exclusion, captures wait for the next epoch).
     virtual bool enter_capture() NOEXCEPT;
     virtual void exit_capture() NOEXCEPT;
 
@@ -140,8 +196,7 @@ private:
     std::atomic_bool window_archived_{};
     std::atomic_bool maximum_posted_{};
     ////std::atomic_bool verifying_{};
-    std::atomic_bool draining_{};
-    atomic_counter writers_{};
+    capture_turnstile capture_turnstile_{};
     counters counters_{};
     stopper stopping_{};
 

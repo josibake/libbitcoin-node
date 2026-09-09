@@ -79,10 +79,11 @@ signatures chaser_validate::get_capture(const header_link& link) NOEXCEPT
 }
 
 // Commit this thread's captured signatures as the block's batch rows. All
-// batch table state is written inside the commit epoch (turnstile). When
-// diverted by a drain, or upon store decline, the rows are verified in
-// place, equivalent to the inline evaluation their capture fabricated
-// (batched is cleared so the block completes by the non-batched path).
+// batch table state is written inside the commit epoch (turnstile). If the
+// node closes while waiting for a drain, or the store declines the commit,
+// the rows are verified in place, equivalent to the inline evaluation their
+// capture fabricated (batched is cleared so the block completes by the
+// non-batched path).
 code chaser_validate::commit_capture(bool& batched,
     const header_link& link) NOEXCEPT
 {

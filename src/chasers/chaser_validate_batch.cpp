@@ -58,18 +58,17 @@ void chaser_validate::process_batch(bool residual) NOEXCEPT
         return;
 
     // Claim the drain (at most one, losers rely on the winner).
-    if (draining_.exchange(true))
+    if (!capture_turnstile_.begin_drain())
         return;
 
     // Wait for in-flight commits to complete or abandon on close.
     // Bounded: the writer epoch spans only the per-block slab commit, so
-    // writers_ only drains (arriving commits divert to in-place verify).
-    while (is_nonzero(writers_.load()))
+    // the closed epoch only drains (arriving commits wait for the next one).
+    while (!capture_turnstile_.drained())
     {
         if (closed())
         {
-            draining_.store(false);
-            draining_.notify_all();
+            capture_turnstile_.end_drain();
             return;
         }
 
@@ -82,14 +81,12 @@ void chaser_validate::process_batch(bool residual) NOEXCEPT
     // Retest under the claim, another drain may have just emptied the tables.
     if (!is_mature(residual))
     {
-        draining_.store(false);
-        draining_.notify_all();
+        capture_turnstile_.end_drain();
         return;
     }
 
     const auto ec = do_process_batch(false);
-    draining_.store(false);
-    draining_.notify_all();
+    capture_turnstile_.end_drain();
     if (ec == network::error::operation_canceled)
         return;
 
@@ -269,22 +266,19 @@ bool chaser_validate::enter_capture() NOEXCEPT
     // Wait for the batch to drain, then join the next writer epoch.
     while (true)
     {
-        draining_.wait(true);
+        capture_turnstile_.wait_drain();
 
         if (closed())
             return false;
 
-        ++writers_;
-        if (!draining_.load())
+        if (capture_turnstile_.try_enter())
             return true;
-
-        --writers_;
     }
 }
 
 void chaser_validate::exit_capture() NOEXCEPT
 {
-    --writers_;
+    capture_turnstile_.exit();
 }
 
 BC_POP_WARNING()
