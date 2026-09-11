@@ -39,13 +39,11 @@ BC_PUSH_WARNING(NO_THROW_IN_NOEXCEPT)
 
 code chaser_validate::start_batch() NOEXCEPT
 {
-    if (!batch_enabled_)
-        return {};
-
     const auto& query = archive();
     if (is_zero(query.prevalid_records()) &&
         is_zero(query.ecdsa_records()) &&
-        is_zero(query.schnorr_records()))
+        is_zero(query.schnorr_records()) &&
+        is_zero(query.commitment_records()))
         return {};
 
     return do_process_batch(true);
@@ -127,7 +125,8 @@ code chaser_validate::do_process_batch(bool startup) NOEXCEPT
                 duration_cast<milliseconds>(elapsed).count()));
         }
 
-        if (!mark_invalids(prevalids, invalids, startup))
+        if (!mark_invalids(prevalids, invalids,
+            system::error::invalid_signature, startup))
             return error::batch1;
     }
 
@@ -150,7 +149,31 @@ code chaser_validate::do_process_batch(bool startup) NOEXCEPT
                 duration_cast<milliseconds>(elapsed).count()));
         }
 
-        if (!mark_invalids(prevalids, invalids, startup))
+        if (!mark_invalids(prevalids, invalids,
+            system::error::invalid_signature, startup))
+            return error::batch2;
+    }
+
+    const auto commitments = query.commitment_records();
+    if (is_nonzero(commitments))
+    {
+        header_links invalids{};
+        const auto start = network::logger::now();
+        if (!query.verify_commitments(stopping_, invalids))
+        {
+            LOGN("Batch verify commitments canceled (" << commitments << ").");
+            return network::error::operation_canceled;
+        }
+        const auto elapsed = network::logger::now() - start;
+
+        if (!startup)
+        {
+            LOGN(log_rate("Verify commit....", commitments,
+                duration_cast<milliseconds>(elapsed).count()));
+        }
+
+        if (!mark_invalids(prevalids, invalids,
+            system::error::invalid_commitment, startup))
             return error::batch2;
     }
 
@@ -160,12 +183,13 @@ code chaser_validate::do_process_batch(bool startup) NOEXCEPT
     // Purge prevalids before signatures.
     return query.purge_prevalids() &&
         query.purge_ecdsa_signatures() &&
-        query.purge_schnorr_signatures() ?
+        query.purge_schnorr_signatures() &&
+        query.purge_commitments() ?
         error::success : error::batch4;
 }
 
 bool chaser_validate::mark_invalids(header_links& prevalids,
-    const header_links& invalids, bool startup) NOEXCEPT
+    const header_links& invalids, const code& ec, bool startup) NOEXCEPT
 {
     auto& query = archive();
     for (const auto& link: invalids)
@@ -175,7 +199,6 @@ bool chaser_validate::mark_invalids(header_links& prevalids,
             !query.set_block_unconfirmable(link))
             return false;
 
-        const auto ec = system::error::invalid_signature;
         notify_block(ec, height, link, false, startup);
     }
 
@@ -237,16 +260,18 @@ bool chaser_validate::is_mature(bool residual) NOEXCEPT
     const auto& query = archive();
     const auto ecdsa = query.ecdsa_records();
     const auto schnorr = query.schnorr_records();
+    const auto commitments = query.commitment_records();
 
     // Nothing to verify and no links to release.
-    if (is_zero(ecdsa) && is_zero(schnorr) &&
+    if (is_zero(ecdsa) && is_zero(schnorr) && is_zero(commitments) &&
         is_zero(query.prevalid_records()))
         return false;
 
     // Verify residuals whenever, and non-residuals when mature.
     return residual ||
         (ecdsa >= batch_target_) ||
-        (schnorr >= batch_target_);
+        (schnorr >= batch_target_) ||
+        (commitments >= commitment_target_);
 }
 
 std::string chaser_validate::log_rate(const std::string& name,

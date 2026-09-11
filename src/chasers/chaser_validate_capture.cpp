@@ -78,7 +78,7 @@ signatures chaser_validate::get_capture(const header_link& link) NOEXCEPT
     };
 }
 
-// Commit this thread's captured signatures as the block's batch rows. All
+// Commit this thread's captured checks as the block's batch rows. All
 // batch table state is written inside the commit epoch (turnstile). If the
 // node closes while waiting for a drain, or the store declines the commit,
 // the rows are verified in place, equivalent to the inline evaluation their
@@ -91,6 +91,7 @@ code chaser_validate::commit_capture(bool& batched,
     auto committed = false;
     auto& ecdsa = signatures::ecdsa_rows();
     auto& schnorr = signatures::schnorr_rows();
+    auto& commitments = signatures::commitment_rows();
 
     if (enter_capture())
     {
@@ -98,6 +99,7 @@ code chaser_validate::commit_capture(bool& batched,
         committed =
             query.set_signatures(ecdsa, link) &&
             query.set_signatures(schnorr, link) &&
+            query.set_commitments(commitments, link) &&
             query.set_prevalid(link);
         exit_capture();
 
@@ -108,6 +110,7 @@ code chaser_validate::commit_capture(bool& batched,
 
     const auto thresholds = schnorr.thresholds();
     const auto singles = schnorr.rows().size() - thresholds;
+    const auto commit_rows = commitments.rows().size();
 
     if (committed)
     {
@@ -115,6 +118,7 @@ code chaser_validate::commit_capture(bool& batched,
         counters_.multisig_ += ecdsa.multisig_keys();
         counters_.schnorr_ += singles;
         counters_.threshold_ += thresholds;
+        counters_.commitment_ += commit_rows;
     }
     else
     {
@@ -122,23 +126,28 @@ code chaser_validate::commit_capture(bool& batched,
         counters_.missed_multisig_ += ecdsa.multisig_keys();
         counters_.missed_schnorr_ += singles;
         counters_.missed_threshold_ += thresholds;
+        counters_.missed_commitment_ += commit_rows;
 
         // Block validity remains fully determined.
         batched = false;
         if (!ecdsa.verify() || !schnorr.verify())
             ec = system::error::invalid_signature;
+        else if (!commitments.verify())
+            ec = system::error::invalid_commitment;
     }
 
     ecdsa.clear();
     schnorr.clear();
+    commitments.clear();
     return ec;
 }
 
-// Discard this thread's captured signatures (script failure preempted commit).
+// Discard this thread's captured checks (script failure preempted commit).
 void chaser_validate::clear_capture() NOEXCEPT
 {
     signatures::ecdsa_rows().clear();
     signatures::schnorr_rows().clear();
+    signatures::commitment_rows().clear();
 }
 
 // Release all threads' accumulator capacity (batching subsided). Safe on the
@@ -172,6 +181,8 @@ void chaser_validate::log_captures() const NOEXCEPT
         counters_.schnorr_   + counters_.missed_schnorr_));
     LOGN(log_ratio("Capture threshold", counters_.threshold_,
         counters_.threshold_ + counters_.missed_threshold_));
+    LOGN(log_ratio("Capture commit...", counters_.commitment_,
+        counters_.commitment_ + counters_.missed_commitment_));
 }
 
 BC_POP_WARNING()

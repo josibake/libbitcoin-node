@@ -134,14 +134,14 @@ protected:
         const header_link& link, bool bypass, bool startup=false) NOEXCEPT;
 
     /// Batching (self-serviced by completing pool threads).
-    /// Batch state is the store: sig tables carry rows, prevalid table
+    /// Batch state is the store: deferred tables carry rows, prevalid table
     /// carries the per-block link set (write-through, crash-durable).
     virtual code start_batch() NOEXCEPT;
     virtual void process_batch(bool residual) NOEXCEPT;
     virtual code do_process_batch(bool startup) NOEXCEPT;
     virtual bool mark_valids(header_links& prevalids, bool startup) NOEXCEPT;
     virtual bool mark_invalids(header_links& prevalids,
-        const header_links& invalids, bool startup) NOEXCEPT;
+        const header_links& invalids, const code& ec, bool startup) NOEXCEPT;
 
     /// Turnstile (drain/commit exclusion, captures wait for the next epoch).
     virtual bool enter_capture() NOEXCEPT;
@@ -157,10 +157,12 @@ private:
     {
         atomic_counter ecdsa_{};
         atomic_counter schnorr_{};
+        atomic_counter commitment_{};
         atomic_counter multisig_{};
         atomic_counter threshold_{};
         atomic_counter missed_ecdsa_{};
         atomic_counter missed_schnorr_{};
+        atomic_counter missed_commitment_{};
         atomic_counter missed_multisig_{};
         atomic_counter missed_threshold_{};
     };
@@ -207,6 +209,7 @@ private:
     const size_t maximum_backlog_;
     const size_t maximum_height_;
     const uint64_t batch_target_;
+    const uint64_t commitment_target_;
     const bool batch_enabled_;
     const bool node_witness_;
     const bool filter_;

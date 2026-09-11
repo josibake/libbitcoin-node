@@ -18,6 +18,7 @@
  */
 #include <bitcoin/node/chasers/chaser_validate.hpp>
 
+#include <algorithm>
 #include <bitcoin/node/chasers/chaser.hpp>
 #include <bitcoin/node/define.hpp>
 #include <bitcoin/node/full_node.hpp>
@@ -30,6 +31,9 @@ namespace node {
 using namespace system;
 using namespace database;
 using namespace std::placeholders;
+
+// Keep Taproot commitment drains bounded independently of signature target.
+constexpr uint64_t maximum_commitment_batch = 1'000'000;
 
 BC_PUSH_WARNING(NO_THROW_IN_NOEXCEPT)
 
@@ -45,6 +49,8 @@ chaser_validate::chaser_validate(full_node& node) NOEXCEPT
     maximum_backlog_(node.node_settings().maximum_concurrency_()),
     maximum_height_(node.node_settings().maximum_height_()),
     batch_target_(node.node_settings().batch_signatures),
+    commitment_target_(std::min<uint64_t>(
+        node.node_settings().batch_signatures, maximum_commitment_batch)),
     batch_enabled_(node.node_settings().batch_signatures_enabled() &&
         system::batched::accelerated()),
     node_witness_(node.node_settings().require_witness),
@@ -58,7 +64,7 @@ code chaser_validate::start() NOEXCEPT
         return error::success;
 
     if (node_settings().batch_signatures_enabled() && !batch_enabled_)
-        LOGN("Signature batching disabled ("
+        LOGN("Signature capture disabled ("
             << (system::batched::compiled() ? "no device" : "not compiled")
             << ").");
 
