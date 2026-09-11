@@ -114,40 +114,55 @@ code chaser_validate::validate(bool& batched, bool& capturing, bool bypass,
         if ((ec = block.accept(ctx, subsidy_interval_, initial_subsidy_)))
             return ec;
 
-        // Initialize signature capture (appends to this thread's accumulators).
+        // Initialize deferred capture (appends to this thread's accumulators).
         const auto capture = get_capture(link);
         capturing = capture.enabled;
 
         ec = block.connect(ctx, capture);
 
-        // At least one signature batch was attempted (batch completion).
+        // At least one deferred check was captured (batch completion).
         batched = capture.batched;
 
-        // Commit (or discard) the captured signatures, marking the block prevalid
-        // contingent on batch verification. The commit epoch is mutually
-        // exclusive with batch verification (turnstile).
-        if (capturing)
-        {
-            if (!ec && batched)
-                ec = commit_capture(batched, link);
-            else
-                clear_capture();
-        }
+        if (capturing && (ec || !batched))
+            clear_capture();
 
         if (ec)
             return ec;
 
         // Prevouts optimize confirmation.
         if (!query.set_prevouts(link, block))
+        {
+            if (batched)
+                clear_capture();
+
             return error::validate7;
+        }
     }
 
     if (!query.set_filter_body(link, block))
+    {
+        if (batched)
+            clear_capture();
+
         return error::validate8;
+    }
 
     if ((ctx.height >= silent_start_height_) &&
         !query.set_silent(link, block))
+    {
+        if (batched)
+            clear_capture();
+
         return error::validate9;
+    }
+
+    // Publish deferred rows and prevalid only after all per-block metadata.
+    // The commit epoch is mutually exclusive with batch verification.
+    if (capturing && batched)
+    {
+        if (const auto ec = commit_capture(batched, link))
+            return ec;
+    }
 
     // Defer block state change when batched.
     // Valid must be set after set_prevouts, set_filter_body, and set_silent.
