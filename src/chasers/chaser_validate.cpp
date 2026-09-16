@@ -365,6 +365,8 @@ void chaser_validate::stop() NOEXCEPT
         BC_ASSERT_MSG(false, "failed to join threadpool");
         std::abort();
     }
+
+    log_views();
 }
 
 network::asio::strand& chaser_validate::strand() NOEXCEPT

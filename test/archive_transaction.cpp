@@ -486,6 +486,48 @@ BOOST_FIXTURE_TEST_CASE(
     rows.clear();
 }
 
+BOOST_FIXTURE_TEST_CASE(
+    archive_program_source__capture__taproot_commitment_is_canonical,
+    archive_fixture)
+{
+    const chain::witness witness{ data_stack{ tapleaf_script, c0_control } };
+    const auto candidate = spending_block({}, witness,
+        taproot_prevout(c0_program));
+    const auto& canonical = *candidate.transactions_ptr()->at(1u);
+    const chain::context state{ taproot_rules };
+    auto& rows = signatures::commitment_rows();
+    rows.clear();
+
+    const signatures canonical_capture{ .enabled = true };
+    BOOST_REQUIRE(!canonical.connect(state, canonical_capture));
+    BOOST_REQUIRE(canonical_capture.batched.load());
+    BOOST_REQUIRE_EQUAL(rows.rows().size(), one);
+    const auto expected = rows.rows().front();
+    BOOST_REQUIRE(rows.verify());
+    rows.clear();
+
+    BOOST_REQUIRE(query_.set(candidate,
+        database::context{ 0u, 1u, 0u }, false, false));
+    auto validation = query_.get_validation_frame(
+        query_.to_header(candidate.hash()));
+    BOOST_REQUIRE(validation);
+
+    const node::archive_transaction archived{ validation.frame(),
+        validation.access(), 1u };
+    const signatures archive_capture{ .enabled = true };
+    BOOST_REQUIRE(archived);
+    BOOST_REQUIRE(!archived.connect(state, archive_capture));
+    BOOST_REQUIRE(archive_capture.batched.load());
+    BOOST_REQUIRE_EQUAL(rows.rows().size(), one);
+    const auto& actual = rows.rows().front();
+    BOOST_CHECK_EQUAL(actual.internal_key, expected.internal_key);
+    BOOST_CHECK_EQUAL(actual.tweak, expected.tweak);
+    BOOST_CHECK_EQUAL(actual.tweaked_key, expected.tweaked_key);
+    BOOST_CHECK_EQUAL(actual.parity, expected.parity);
+    BOOST_REQUIRE(rows.verify());
+    rows.clear();
+}
+
 BOOST_FIXTURE_TEST_CASE(archive_program_source__run__borrows_archive_script,
     archive_fixture)
 {

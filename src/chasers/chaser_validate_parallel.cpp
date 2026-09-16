@@ -116,24 +116,25 @@ code chaser_validate::validate(bool& batched, bool& capturing, bool bypass,
         if ((ec = block.accept(ctx, subsidy_interval_, initial_subsidy_)))
             return ec;
 
-        const auto frame = query.get_block_frame(link);
-        if (!frame || frame.transactions().size() != block.transactions())
-            return error::validate6;
-
         // Initialize deferred capture (appends to this thread's accumulators).
         const auto capture = get_capture(link);
         capturing = capture.enabled;
 
         {
-            // Archive slices are valid only within this access scope. No
-            // database operation may run until all interpreters are gone.
-            auto access = query.get_block_access(frame);
-            if (!access)
+            // The validation frame owns every mmap backing the archive slices.
+            // No database operation may run until it and all interpreters are
+            // destroyed at the end of this scope.
+            auto validation = query.get_validation_frame(link);
+            if (!validation || validation.frame().transactions().size() !=
+                block.transactions())
             {
+                ++counters_.view_failures_;
                 ec = error::validate6;
             }
             else
             {
+                const auto& frame = validation.frame();
+                const auto& access = validation.access();
                 for (size_t index{ one };
                     index < frame.transactions().size(); ++index)
                 {
@@ -147,6 +148,13 @@ code chaser_validate::validate(bool& batched, bool& capturing, bool bypass,
                     if ((ec = tx.connect(ctx, capture)))
                         break;
                 }
+
+                ++counters_.view_blocks_;
+                counters_.view_transactions_ += frame.transactions().size();
+                counters_.view_inputs_ += frame.inputs().size();
+                counters_.view_descriptor_bytes_ += frame.descriptor_bytes();
+                counters_.view_projected_bytes_ += access.projected_bytes();
+                counters_.view_retries_ += validation.retries();
             }
         }
 

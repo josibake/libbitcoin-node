@@ -311,7 +311,8 @@ public:
 
     system::code extract_taproot(system::hash_cptr& out_leaf,
         script_handle& out_script, witness& out_stack,
-        const script_handle& program) const NOEXCEPT
+        const script_handle& program,
+        const system::chain::signatures& capture) const NOEXCEPT
     {
         using namespace system;
         using namespace system::chain;
@@ -344,8 +345,25 @@ public:
                 script{ tapleaf });
             const auto& key = unsafe_array_cast<uint8_t, ec_xonly_size>(
                 witness_program.data());
-            if (!taproot::verify_commit(control, key, leaf))
-                return system::error::invalid_commitment;
+            constexpr auto key_begin = one;
+            constexpr auto parity_mask = bit_not(tapscript_mask);
+            const auto& internal = unsafe_array_cast<uint8_t, ec_xonly_size>(
+                std::next(control.begin(), key_begin));
+            const auto tweak = taproot::commitment_tweak(control, leaf);
+            const auto parity = to_bool(bit_and(control.front(), parity_mask));
+            if (capture.enabled && capture.commitment(internal, tweak, key,
+                parity))
+            {
+                capture.batched.store(true, std::memory_order_relaxed);
+            }
+            else
+            {
+                if (capture.enabled)
+                    capture.faulted.store(true, std::memory_order_relaxed);
+
+                if (!schnorr::verify_commitment(internal, tweak, key, parity))
+                    return system::error::invalid_commitment;
+            }
 
             if (version != tapscript_version)
             {

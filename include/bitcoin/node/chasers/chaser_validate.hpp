@@ -165,6 +165,13 @@ private:
         atomic_counter missed_commitment_{};
         atomic_counter missed_multisig_{};
         atomic_counter missed_threshold_{};
+        atomic_counter view_blocks_{};
+        atomic_counter view_transactions_{};
+        atomic_counter view_inputs_{};
+        atomic_counter view_descriptor_bytes_{};
+        atomic_counter view_projected_bytes_{};
+        atomic_counter view_retries_{};
+        atomic_counter view_failures_{};
     };
 
     using missed = signatures::miss;
@@ -180,6 +187,7 @@ private:
     std::string log_ratio(const std::string& name, size_t numerator,
         size_t denominator) const NOEXCEPT;
     void log_captures() const NOEXCEPT;
+    void log_views() const NOEXCEPT;
 
     // Batching helpers.
     bool is_residual() NOEXCEPT;

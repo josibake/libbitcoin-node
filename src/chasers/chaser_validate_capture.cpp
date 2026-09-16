@@ -177,6 +177,18 @@ void chaser_validate::log_captures() const NOEXCEPT
         counters_.commitment_ + counters_.missed_commitment_));
 }
 
+void chaser_validate::log_views() const NOEXCEPT
+{
+    LOGN("Archive validation views: blocks=" << counters_.view_blocks_
+        << " transactions=" << counters_.view_transactions_
+        << " inputs=" << counters_.view_inputs_
+        << " projected_bytes=" << counters_.view_projected_bytes_
+        << " descriptor_bytes=" << counters_.view_descriptor_bytes_
+        << " retries=" << counters_.view_retries_
+        << " failures=" << counters_.view_failures_
+        << " connector_body_copied_bytes=0");
+}
+
 BC_POP_WARNING()
 
 } // namespace node
